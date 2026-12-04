@@ -1,6 +1,6 @@
 ---
 name: oracle-doc-exporter
-description: 当用户要求抓取 Oracle Cloud Generative AI「Compatible Models for Import」文档（imported-models.htm 主页及各厂商子页面），并将兼容导入模型按六层结构（类型/模型类别/模型家族/HF Model ID/Capability/最小集群规格）整理导出为 Excel 时，使用本技能。首次运行自动安装依赖：优先 uv，缺失时自动安装 uv，失败则降级标准 pip。
+description: 当用户要求抓取 Oracle Cloud Generative AI「Compatible Models for Import」文档（imported-models.htm 主页及各厂商子页面），并将兼容导入模型按六层结构（类型/模型类别/模型家族/HF Model ID/Capability/最小集群规格）整理导出为 Excel 时，使用本技能。首次运行自动安装依赖：优先 uv，缺失时自动安装 uv，失败则降级标准 pip（含镜像与 winget 备选）。
 ---
 
 # Oracle 兼容导入模型 → Excel 导出助手
@@ -25,29 +25,58 @@ description: 当用户要求抓取 Oracle Cloud Generative AI「Compatible Model
 
 2. **uv 可用** → 直接进入第 2 步（uv 模式）。
 
-3. **uv 不可用** → 自动安装 uv（此时需用户 Approve，安装前务必已转达第 0 步提示）：
+3. **uv 不可用** → 自动安装 uv（需用户 Approve，安装前务必已转达第 0 步提示）：
 
    ```bash
    # macOS / Linux
    curl -LsSf https://astral.sh/uv/install.sh | sh
-   # Windows (PowerShell)
-   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+   # Windows (PowerShell, 先启用 TLS 1.2, 规避 PS 5.1 的 "接收时发生错误")
+   powershell -ExecutionPolicy ByPass -c "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; irm https://astral.sh/uv/install.ps1 | iex"
    ```
 
    安装成功后当前会话的 PATH 可能未刷新，**优先使用完整路径**调用：
    - macOS / Linux：`~/.local/bin/uv`
    - Windows：`%USERPROFILE%\.local\bin\uv.exe`
 
-4. **uv 安装失败**（用户拒绝授权、网络不通、脚本报错等任一情况）→ **降级使用标准 pip**：
+4. **uv 安装失败**（网络中断、脚本报错等）→ **先原样重试一次安装命令**（网络中断常为瞬时）。仍失败 → 尝试 winget（Windows）：
 
-   ```bash
-   # macOS / Linux
-   python3 -m pip install --user requests beautifulsoup4 pandas openpyxl
-   # Windows
-   py -3 -m pip install --user requests beautifulsoup4 pandas openpyxl
+   ```powershell
+   winget install --id=astral-sh.uv -e --accept-source-agreements --accept-package-agreements
    ```
 
-5. 若 pip 也失败 → 停止执行，向用户报告具体错误与缺失项，**不要继续运行脚本**。
+   winget 装完后 PATH 同样可能未刷新：先试 `uv --version`，不行则检查
+   `%USERPROFILE%\.local\bin\uv.exe`；都找不到 → **告知用户重启 Codex 使 PATH 生效，再重新发送指令**。
+
+5. **uv 彻底不可用**（以上全部失败，或 macOS/Linux 无 winget）→ **降级使用标准 pip**：
+
+   ```bash
+   # Windows: 先确认 Python 启动器存在
+   py -3 --version
+   # 若提示 py 不存在，依次尝试:
+   python --version
+   python3 --version
+   ```
+
+   - 找到任一可用 Python（记为 `<PY>`，如 `py -3`）→ 用它安装依赖：
+
+     ```bash
+     <PY> -m pip install --user requests beautifulsoup4 pandas openpyxl
+     ```
+
+     网络失败（超时/连接中断）→ **换清华镜像重试一次**：
+
+     ```bash
+     <PY> -m pip install --user -i https://pypi.tuna.tsinghua.edu.cn/simple requests beautifulsoup4 pandas openpyxl
+     ```
+
+   - **py / python / python3 全都不存在** → 停止安装，向用户报告：
+
+     > 本机未安装 Python。请任选其一安装后重启 Codex 并重新发送指令：
+     > ① `winget install --id=astral-sh.uv -e`（推荐，uv 自带 Python，无需单独装）；
+     > ② `winget install --id=Python.Python.3.12 -e` 或到 python.org 下载安装（勾选 Add to PATH）；
+     > ③ uv 与 pip 都装不上时，请检查网络/代理后重试。
+
+6. 若 pip（含镜像）也失败 → 停止执行，向用户报告具体错误与缺失项，**不要继续运行脚本**。
 
 ## 第 2 步：运行抓取导出脚本（确定性命令，禁止改写）
 
@@ -60,10 +89,10 @@ uv run --with requests --with beautifulsoup4 --with pandas --with openpyxl \
 
 - Windows 下脚本路径写 `%USERPROFILE%\.codex\skills\oracle-doc-exporter\scripts\export_oracle_models.py`，`python` 保持不变（uv 自带 Python 环境）。
 
-**pip 模式**（仅当第 1 步降级到 pip 时使用）：
+**pip 模式**（仅当第 1 步降级到 pip 时使用，`<PY>` 为第 1 步确认的启动命令）：
 
 ```bash
-python3 ~/.codex/skills/oracle-doc-exporter/scripts/export_oracle_models.py "[用户指定的URL]" "[输出文件名.xlsx]"
+<PY> ~/.codex/skills/oracle-doc-exporter/scripts/export_oracle_models.py "[用户指定的URL]" "[输出文件名.xlsx]"
 ```
 
 - 用户未指定 URL 时，默认：`https://docs.oracle.com/en-us/iaas/Content/generative-ai/imported-models.htm`
@@ -84,7 +113,7 @@ python3 ~/.codex/skills/oracle-doc-exporter/scripts/export_oracle_models.py "[�
 
 ## 第 4 步：向用户汇报
 
-汇报：Excel 文件路径、本次使用的运行模式（uv / uv 自动安装 / pip 降级）、模型总数、各类型数量分布（生文/生图/嵌入/音频），以及两条重要提醒：
+汇报：Excel 文件路径、本次使用的运行模式（uv / uv 自动安装 / uv winget 安装 / pip 降级 / 提示安装 Python）、模型总数、各类型数量分布（生文/生图/嵌入/音频），以及两条重要提醒：
 
 - 表中列出的最小集群规格**不保证在目标区域可用**，部署前需查阅
   `https://docs.oracle.com/en-us/iaas/Content/generative-ai/hardware-unit-shapes-by-region.htm`
@@ -94,9 +123,12 @@ python3 ~/.codex/skills/oracle-doc-exporter/scripts/export_oracle_models.py "[�
 
 | 现象 | 处理 |
 |------|------|
-| 权限弹窗被误点 Deny | 告知用户重新发送指令，再次出现弹窗时选择 Approve；uv 依赖已缓存部分不会重复下载 |
-| uv 安装失败 | 已按第 1 步自动降级 pip；若 pip 也失败，报告错误并停止 |
-| pip 模式下 ModuleNotFoundError | 用 `python3 -m pip`（而非裸 `pip`）确保安装到同一解释器 |
+| 权限弹窗被误点 Deny | 告知用户重新发送指令，再次出现弹窗时选择 Approve；已缓存的依赖不会重复下载 |
+| uv 安装网络中断 | 已内置：重试一次 → winget 备选 → 提示重启 Codex 使 PATH 生效 |
+| irm 报"基础连接已经关闭: 接收时发生错误" | PS 5.1 未启用 TLS 1.2 或沙箱网络层掐断下载；第 1 步安装命令已内置 TLS 1.2 启用；仍失败则建议用户在 Codex 外手动安装 uv 并预热依赖缓存 |
+| py 命令不存在 | 依次尝试 python / python3；都没有则按第 1 步第 5 条报告安装指引 |
+| pip 模式下 ModuleNotFoundError | 必须用 `<PY> -m pip`（而非裸 pip）保证装到同一解释器 |
+| uv 已安装但 Codex 找不到 | PATH 未刷新；用完整路径 `%USERPROFILE%\.local\bin\uv.exe` 或重启 Codex |
 | 网络超时/连接失败 | 重试 1-2 次；仍失败检查代理与 DNS（需可访问 docs.oracle.com 与 pypi.org） |
-| 记录数为 0 | 用 `python3 -c "import requests;print(requests.get('<URL>',headers={'User-Agent':'Mozilla/5.0'},timeout=60).text[:800])"` 查看页面是否改版为 JS 渲染；若是，联系技能维护者获取更新版脚本 |
+| 记录数为 0 | 用 `<PY> -c "import requests;print(requests.get('<URL>',headers={'User-Agent':'Mozilla/5.0'},timeout=60).text[:800])"` 查看页面是否改版为 JS 渲染；若是，联系技能维护者获取更新版脚本 |
 | 个别子页面失败 | 看脚本的 WARNING 输出，单独重跑该 URL；不影响其余数据导出 |
