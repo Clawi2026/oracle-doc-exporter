@@ -25,20 +25,34 @@ description: 当用户要求抓取 Oracle Cloud Generative AI「Compatible Model
 
 2. **uv 可用** → 直接进入第 2 步（uv 模式）。
 
-3. **uv 不可用** → 自动安装 uv（需用户 Approve，安装前务必已转达第 0 步提示）：
+3. **uv 不可用** → 自动安装 uv（需用户 Approve，安装前务必已转达第 0 步提示）。
+
+   **Windows 首选：curl.exe 下载官方二进制包**（走系统 TLS，完全规避 PowerShell 5.1 `irm` 的 .NET 老网络栈 TLS 问题——已实测该路径可用）：
+
+   ```powershell
+   curl.exe -L -o "$env:TEMP\uv.zip" https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip
+   Expand-Archive -Path "$env:TEMP\uv.zip" -DestinationPath "$env:USERPROFILE\.local\bin" -Force
+   # 验证（zip 根目录就是 uv.exe，解压即用）:
+   & "$env:USERPROFILE\.local\bin\uv.exe" --version
+   ```
+
+   **备选 A：官方安装脚本**（先启用 TLS 1.2）：
+
+   ```powershell
+   powershell -ExecutionPolicy ByPass -c "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; irm https://astral.sh/uv/install.ps1 | iex"
+   ```
+
+   **macOS / Linux：**
 
    ```bash
-   # macOS / Linux
    curl -LsSf https://astral.sh/uv/install.sh | sh
-   # Windows (PowerShell, 先启用 TLS 1.2, 规避 PS 5.1 的 "接收时发生错误")
-   powershell -ExecutionPolicy ByPass -c "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; irm https://astral.sh/uv/install.ps1 | iex"
    ```
 
    安装成功后当前会话的 PATH 可能未刷新，**优先使用完整路径**调用：
    - macOS / Linux：`~/.local/bin/uv`
-   - Windows：`%USERPROFILE%\.local\bin\uv.exe`
+   - Windows：`$env:USERPROFILE\.local\bin\uv.exe`
 
-4. **uv 安装失败**（网络中断、脚本报错等）→ **先原样重试一次安装命令**（网络中断常为瞬时）。仍失败 → 尝试 winget（Windows）：
+4. **uv 安装失败**（网络中断、脚本报错等）→ **先原样重试一次**（网络中断常为瞬时）。仍失败 → 尝试 winget（Windows）：
 
    ```powershell
    winget install --id=astral-sh.uv -e --accept-source-agreements --accept-package-agreements
@@ -72,9 +86,11 @@ description: 当用户要求抓取 Oracle Cloud Generative AI「Compatible Model
    - **py / python / python3 全都不存在** → 停止安装，向用户报告：
 
      > 本机未安装 Python。请任选其一安装后重启 Codex 并重新发送指令：
-     > ① `winget install --id=astral-sh.uv -e`（推荐，uv 自带 Python，无需单独装）；
-     > ② `winget install --id=Python.Python.3.12 -e` 或到 python.org 下载安装（勾选 Add to PATH）；
-     > ③ uv 与 pip 都装不上时，请检查网络/代理后重试。
+     > ① 在**普通 PowerShell（Codex 之外）**执行以下两条（推荐，curl 走系统 TLS 最稳）：
+     >    `curl.exe -L -o "$env:TEMP\uv.zip" https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip`
+     >    `Expand-Archive "$env:TEMP\uv.zip" "$env:USERPROFILE\.local\bin" -Force`
+     > ② `winget install --id=astral-sh.uv -e`（如有 winget，uv 自带 Python）；
+     > ③ `winget install --id=Python.Python.3.12 -e` 或到 python.org 下载安装（勾选 Add to PATH）。
 
 6. 若 pip（含镜像）也失败 → 停止执行，向用户报告具体错误与缺失项，**不要继续运行脚本**。
 
@@ -124,8 +140,8 @@ uv run --with requests --with beautifulsoup4 --with pandas --with openpyxl \
 | 现象 | 处理 |
 |------|------|
 | 权限弹窗被误点 Deny | 告知用户重新发送指令，再次出现弹窗时选择 Approve；已缓存的依赖不会重复下载 |
-| uv 安装网络中断 | 已内置：重试一次 → winget 备选 → 提示重启 Codex 使 PATH 生效 |
-| irm 报"基础连接已经关闭: 接收时发生错误" | PS 5.1 未启用 TLS 1.2 或沙箱网络层掐断下载；第 1 步安装命令已内置 TLS 1.2 启用；仍失败则建议用户在 Codex 外手动安装 uv 并预热依赖缓存 |
+| uv 安装网络中断 | 已内置：curl.exe 直下二进制（首选）→ 官方脚本（TLS12）→ 重试 → winget 备选 |
+| irm 报"基础连接已经关闭: 接收时发生错误" | PS 5.1 未启用 TLS 1.2 所致；第 1 步已改为 curl.exe 直下二进制（系统 TLS，不走 .NET），可完全规避 |
 | py 命令不存在 | 依次尝试 python / python3；都没有则按第 1 步第 5 条报告安装指引 |
 | pip 模式下 ModuleNotFoundError | 必须用 `<PY> -m pip`（而非裸 pip）保证装到同一解释器 |
 | uv 已安装但 Codex 找不到 | PATH 未刷新；用完整路径 `%USERPROFILE%\.local\bin\uv.exe` 或重启 Codex |
