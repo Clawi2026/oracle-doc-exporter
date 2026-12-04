@@ -5,13 +5,13 @@ Codex Skill：一句话抓取 Oracle OCI「兼容导入模型」官方文档（�
 ## 一键安装
 
 ```bash
-git clone <本仓库地址> ~/.codex/skills/oracle-doc-exporter
+git clone https://github.com/Clawi2026/oracle-doc-exporter ~/.codex/skills/oracle-doc-exporter
 ```
 
 Windows (PowerShell)：
 
 ```powershell
-git clone <本仓库地址> $env:USERPROFILE\.codex\skills\oracle-doc-exporter
+git clone https://github.com/Clawi2026/oracle-doc-exporter $env:USERPROFILE\.codex\skills\oracle-doc-exporter
 ```
 
 安装后重启 Codex（或输入 `/skills`），确认 `oracle-doc-exporter` 已加载。
@@ -26,7 +26,7 @@ git clone <本仓库地址> $env:USERPROFILE\.codex\skills\oracle-doc-exporter
 oracle-doc-exporter 把所有兼容导入模型按六层结构整理成 Excel 导出
 ```
 
-详细说明见《OCI兼容导入模型导出Skill快速上手指南.docx》。
+详细说明见 [docs/OCI兼容导入模型导出Skill快速上手指南.docx](docs/OCI兼容导入模型导出Skill快速上手指南.docx)。
 
 ## 仓库结构
 
@@ -34,6 +34,16 @@ oracle-doc-exporter 把所有兼容导入模型按六层结构整理成 Excel �
 oracle-doc-exporter/
 ├── SKILL.md                        # Skill 指令（含依赖自动安装逻辑）
 ├── README.md
+├── docs/
+│   └── OCI兼容导入模型导出Skill快速上手指南.docx
 └── scripts/
     └── export_oracle_models.py     # 确定性抓取导出脚本
+```
+
+## 更新
+
+维护者更新本仓库后，在技能目录执行 `git pull` 再重启 Codex 即可：
+
+```bash
+cd ~/.codex/skills/oracle-doc-exporter && git pull
 ```
