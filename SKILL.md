@@ -42,7 +42,8 @@ oracle-doc-exporter 访问 https://docs.oracle.com/en-us/iaas/Content/generative
 3. **Codex 自带运行时**（可能不在 PATH 中，需主动搜索）：
    - Windows：在 `%USERPROFILE%\.cache\codex-runtimes\` 和 Codex 应用目录（`C:\Program Files\WindowsApps\OpenAI.Codex_*\app\resources\`）下递归查找 `uv.exe` 与 `python.exe`（例如 `Get-ChildItem -Recurse -Filter uv.exe`）
    - macOS / Linux：在 Codex 安装目录与 `~/.cache/codex-runtimes/` 下同样搜索
-   - 找到后先执行 `<完整路径> --version` 验证可用再使用
+   - 找到后**只用 `<完整路径> --version` 验证**（uv 看版本号即可；Python 看版本 ≥ 3.8）。**不要用 `import requests` 之类检查依赖**——找到的工具没装本 Skill 的依赖属正常，依赖由后续步骤安装
+   - **纪律：Codex 自带的运行时目录（codex-runtimes）只读使用**。若使用其中的 Python，装依赖必须 `--user`（装入用户目录），绝不写入 codex-runtimes 本身
 4. 同步探测 Python（`py -3 --version` → `python --version` → `python3 --version`，含上一步搜到的 python.exe）：**若找到 Python ≥ 3.8 而没有 uv，可直接走 pip 模式（见 1.3），同样无需安装任何东西**。
 
 ### 1.2 确需安装 uv 时（降级链，逐级尝试）
@@ -187,6 +188,7 @@ uv run --with requests --with beautifulsoup4 --with pandas --with openpyxl \
 | 权限弹窗被误点 Deny | 告知用户重新发送指令，再次弹窗时选择 Approve；已缓存的依赖不会重复下载 |
 | uv 安装网络中断 | 已内置：curl.exe 直下二进制（首选）→ 官方脚本（TLS12）→ 重试 → winget 备选 |
 | py 命令不存在 | 依次尝试 python / python3 及 Codex 自带运行时搜索；都没有则按 1.3 报告安装指引 |
+| 找到 Codex 自带 Python 但 `import requests` 报 ModuleNotFoundError | 正常现象：找到解释器 ≠ 依赖已装。走 pip 模式用该 Python 安装即可，且必须 `-m pip install --user`，不写入 codex-runtimes 目录 |
 | pip 模式下 ModuleNotFoundError | 必须用 `<PY> -m pip`（而非裸 pip）保证装到同一解释器 |
 | uv 已安装但 Codex 找不到 | PATH 未刷新；按 1.1/1.2 的完整路径查找（含 winget Links 目录与 Codex 自带运行时）或重启 Codex |
 | 项目目录模式读不到 `~/.codex/skills` 下的脚本 | 按 2.3 先把脚本复制进项目目录再执行 |
