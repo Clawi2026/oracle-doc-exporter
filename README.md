@@ -36,11 +36,12 @@ oracle-doc-exporter 访问 https://docs.oracle.com/en-us/iaas/Content/generative
 
 - 网络请求对瞬时错误和 5xx 做有限重试；
 - 通过表头名称定位列，不依赖固定列顺序；
-- 保留 Oracle 当前的 EU 支持字段；
+- 保留 Oracle 当前的 EU 支持字段，并将可识别的对勾/乱码对勾统一转换为 `Yes`（否定标记转换为 `No`）；
 - 未知 Capability 保持为「其他」，并输出维护警告；
 - 关键字段空值、重复记录和失败页面会被报告；
 - 有子页面失败时输出 `PARTIAL_SUCCESS`，不会伪装成完整 `SUCCESS`；
-- 不以固定的页面数或模型数作为硬性通过条件。
+- 不以固定的页面数或模型数作为硬性通过条件；
+- 最终汇报会列出实际使用或安装的工具/依赖目录及其占用空间。
 
 ## 文件结构
 
@@ -57,3 +58,5 @@ oracle-doc-exporter/
 ## 维护重点
 
 如果 Oracle 增加新的 `Model Capability`，脚本会暂时将其归为「其他」并发出警告。维护者应更新 `scripts/export_oracle_models.py` 中的 `CAPABILITY_TYPE`，然后重新运行完整校验。
+
+

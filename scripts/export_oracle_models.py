@@ -34,8 +34,31 @@ CAPABILITY_TYPE = {
 SUBPAGE_RE = re.compile(r"^imported-.+-models\.htm$")
 
 
+def repair_mojibake(value: str) -> str:
+    """Repair common UTF-8-as-Latin-1 mojibake, such as â for ✓."""
+    value = value or ""
+    try:
+        repaired = value.encode("latin-1").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return value
+    return repaired if repaired != value else value
+
+
 def clean_text(value: str) -> str:
-    return re.sub(r"\s+", " ", value or "").strip()
+    return re.sub(r"\s+", " ", repair_mojibake(value)).strip()
+
+
+def normalize_eu_support(value: str) -> str:
+    """Normalize Oracle's EU support marker to Yes/No when recognizable."""
+    text = clean_text(value)
+    compact = text.casefold().replace(" ", "")
+    yes_values = {"✓", "✔", "☑", "yes", "true", "y", "是"}
+    no_values = {"✗", "✕", "☒", "✘", "no", "false", "n", "否"}
+    if compact in yes_values or any(mark in text for mark in ("✓", "✔", "☑")):
+        return "Yes"
+    if compact in no_values or any(mark in text for mark in ("✗", "✕", "☒", "✘")):
+        return "No"
+    return text
 
 
 def fetch(url: str, session: requests.Session) -> str:
@@ -125,7 +148,7 @@ def parse_family_page(category: str, url: str, session: requests.Session, unknow
             model_id = cell_text(cells[indexes["model_id"]])
             capability = cell_text(cells[indexes["capability"]])
             shapes = cell_text(cells[indexes["shapes"]])
-            eu_support = cell_text(cells[indexes["eu"]]) if "eu" in indexes else ""
+            eu_support = normalize_eu_support(cell_text(cells[indexes["eu"]])) if "eu" in indexes else ""
             if not model_id:
                 continue
             if capability not in CAPABILITY_TYPE:

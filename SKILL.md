@@ -106,7 +106,23 @@ OCI_Imported_Models_汇总.xlsx
 - 运行模式（uv、pip 或仅使用已有运行时）；
 - 发现的子页面数、模型记录数和失败页面数；
 - 未知 Capability 和数据校验警告；
-- 当前结果是 SUCCESS 还是 PARTIAL_SUCCESS。
+- 当前结果是 SUCCESS 还是 PARTIAL_SUCCESS；
+- 本次安装或复用的工具、依赖所在目录，以及每个目录的占用空间。
+
+安装位置和大小必须在最终汇报中明确列出：
+
+- 全局模式：报告实际使用的 uv 路径、依赖/缓存路径，以及各自大小；
+- 项目目录模式：报告 `.tools`、`.uv-cache`、`.python-packages` 中实际存在的目录及大小；
+- 仅使用已有运行时：报告工具的实际路径和大小，并明确“未安装新工具/依赖”；
+- 如果用户选择清理：先记录清理前大小，再报告删除了哪些路径及释放空间；
+- 如果某个路径不存在或未使用，写明“未创建/未使用”，不要猜测安装位置。
+
+Windows PowerShell 可用以下方式计算目录大小：
+
+```powershell
+$bytes = (Get-ChildItem -LiteralPath $path -Recurse -File -ErrorAction SilentlyContinue |
+  Measure-Object -Property Length -Sum).Sum
+```
 
 业务提醒：最小集群规格不保证目标区域可用，部署前应查阅 Oracle 的区域硬件规格页面；导入模型的计费和最低使用规则也应以 Oracle 当前官方文档为准，不要把旧版说明当作永久事实。
 
@@ -122,3 +138,4 @@ OCI_Imported_Models_汇总.xlsx
 - 出现未知 Capability：保留「其他」，记录原始 Capability，并更新 `CAPABILITY_TYPE` 后重新验证。
 - 出现 PARTIAL_SUCCESS：查看失败 URL 和错误信息；不要将部分结果当作完整结果。
 - Excel 字段为空或重复：检查页面结构变化和表格列映射。
+
