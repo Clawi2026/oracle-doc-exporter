@@ -36,7 +36,13 @@ https://docs.oracle.com/en-us/iaas/Content/generative-ai/imported-models.htm
 
 ```powershell
 $target = "$PWD\.python-packages"
-& "<BUNDLED_PY>" -m pip install --target $target requests beautifulsoup4 pandas openpyxl
+& "<BUNDLED_PY>" -m pip install `
+  --disable-pip-version-check `
+  --timeout 20 `
+  --retries 1 `
+  --target $target `
+  requests beautifulsoup4 pandas openpyxl `
+  -v
 $env:PYTHONPATH = $target
 ```
 
@@ -133,3 +139,5 @@ $bytes = (Get-ChildItem -LiteralPath $path -Recurse -File -ErrorAction SilentlyC
 - 出现未知 Capability：保留「其他」，记录原始 Capability，并更新 `CAPABILITY_TYPE` 后重新验证。
 - 出现 `PARTIAL_SUCCESS`：查看失败 URL 和错误信息；不要将部分结果当作完整结果。
 - Excel 字段为空或重复：检查页面结构变化和表格列映射。
+
+
