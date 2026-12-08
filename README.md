@@ -18,30 +18,34 @@ Codex Skill：抓取 Oracle OCI「Compatible Models for Import」官方文档，
 - `Supported for EU?`
 - `来源页面`
 
+EU 支持列中可识别的对勾或乱码对勾会统一转换为 `Yes`，可识别的否定标记转换为 `No`。
+
 ## 使用
 
 ```text
 oracle-doc-exporter 访问 https://docs.oracle.com/en-us/iaas/Content/generative-ai/imported-models.htm，把所有兼容导入模型整理成 Excel
 ```
 
-首次执行会先确认安装范围：
+## 固定运行方式
 
-- 全局模式：复用用户级 uv 和依赖缓存；
-- 项目目录模式：安装和缓存限制在当前项目；
-- 仅使用已有运行时：不安装工具。
+本技能默认使用 Codex 提供的 **bundled Python**：
 
-不确定时推荐项目目录模式或仅使用已有运行时。实际权限仍以当前 Codex 的文件系统、网络和命令审批为准。
+1. 调用 Codex 的 `load_workspace_dependencies` 获取 bundled Python 路径；
+2. 使用该 Python 检查 `requests`、`beautifulsoup4`、`pandas`、`openpyxl`；
+3. 如果依赖缺失，提示用户后直接安装到当前项目的 `.python-packages`；
+4. 设置 `PYTHONPATH` 后继续执行导出。
+
+不搜索用户目录中的 Python，不尝试 uv、winget 或其它 Python 安装方式，也不向用户提供运行时选择。
 
 ## 可靠性行为
 
 - 网络请求对瞬时错误和 5xx 做有限重试；
 - 通过表头名称定位列，不依赖固定列顺序；
-- 保留 Oracle 当前的 EU 支持字段，并将可识别的对勾/乱码对勾统一转换为 `Yes`（否定标记转换为 `No`）；
 - 未知 Capability 保持为「其他」，并输出维护警告；
 - 关键字段空值、重复记录和失败页面会被报告；
 - 有子页面失败时输出 `PARTIAL_SUCCESS`，不会伪装成完整 `SUCCESS`；
 - 不以固定的页面数或模型数作为硬性通过条件；
-- 最终汇报会列出实际使用或安装的工具/依赖目录及其占用空间。
+- 最终汇报会列出 bundled Python 路径、依赖安装目录及其占用空间。
 
 ## 文件结构
 
@@ -58,5 +62,3 @@ oracle-doc-exporter/
 ## 维护重点
 
 如果 Oracle 增加新的 `Model Capability`，脚本会暂时将其归为「其他」并发出警告。维护者应更新 `scripts/export_oracle_models.py` 中的 `CAPABILITY_TYPE`，然后重新运行完整校验。
-
-
