@@ -46,6 +46,8 @@ oracle-doc-exporter 访问 https://docs.oracle.com/en-us/iaas/Content/generative
    - **纪律：Codex 自带的运行时目录（codex-runtimes）只读使用**。若使用其中的 Python，装依赖必须 `--user`（装入用户目录），绝不写入 codex-runtimes 本身
 4. 同步探测 Python（`py -3 --version` → `python --version` → `python3 --version`，含上一步搜到的 python.exe）：**若找到 Python ≥ 3.8 而没有 uv，可直接走 pip 模式（见 1.3），同样无需安装任何东西**。
 
+> **注意：第 1-2 条（PATH 与常见位置）探测无结果是正常情况**——很多机器只装了 Codex、未装任何 Python/uv。此时必须继续执行第 3 条（Codex 自带运行时搜索），不要下「未安装 Python」的终局结论，也不要向用户报告失败；只有第 1-4 条全部落空才进入安装流程（1.2）。
+
 ### 1.2 确需安装 uv 时（降级链，逐级尝试）
 
 **Windows 首选：curl.exe 下载官方二进制包**（走系统 TLS，规避 PS 5.1 `irm` 的 .NET TLS 问题）：
@@ -87,6 +89,14 @@ py -3 --version   # 依次尝试 py -3 / python / python3
 ```
 
 - 找到可用 Python（记为 `<PY>`）→ `<PY> -m pip install --user requests beautifulsoup4 pandas openpyxl`；网络失败换清华镜像重试一次：`<PY> -m pip install --user -i https://pypi.tuna.tsinghua.edu.cn/simple ...`
+- **若报 `OSError: [WinError 5] 拒绝访问 ... AppData\Roaming\Python`**（Codex Windows 沙箱的写入根限制，`%APPDATA%` 不在可写根内——**与 Full access 开关无关，默认配置实测同样出现**）→ 改装到当前目录，并以 PYTHONPATH 方式运行（实测可行）：
+
+  ```powershell
+  $target = "$PWD\.python-packages"
+  <PY> -m pip install --target $target requests beautifulsoup4 pandas openpyxl
+  # 之后运行脚本前必须: $env:PYTHONPATH = $target
+  ```
+
 - 全都不存在 → 停止并报告：建议用户在普通 PowerShell（Codex 外）执行 1.2 的 curl 两条命令安装 uv，或 `winget install --id=astral-sh.uv -e`，或 python.org 安装 Python（勾选 Add to PATH），完成后重启 Codex 重发指令。
 
 ## 第 2 步：项目目录模式 —— 一切限制在项目目录内
@@ -129,7 +139,14 @@ $env:UV_PYTHON_INSTALL_DIR = "$PWD\.uv-cache\python"
 
 - 脚本路径默认 `%USERPROFILE%\.codex\skills\oracle-doc-exporter\scripts\export_oracle_models.py`；**若项目模式无法读取该路径**，先把脚本复制进项目再执行：`Copy-Item "%USERPROFILE%\.codex\skills\oracle-doc-exporter\scripts\export_oracle_models.py" .\`
 - `.uv-cache`（含依赖与托管 Python）会占用数百 MB，首次下载约 1-3 分钟；结束后按第 5 步询问用户是否清理
-- pip 模式在项目目录模式下不可用（`--user` 安装属于用户级写入）；若项目内 uv 也装不上，建议用户按 2.2 的沙箱外命令安装
+- **pip 分支（项目内 uv 装不上时的替代，实测可行）**：用 1.1 找到的 Python（含 Codex 自带的）装依赖到项目内，**禁止 `--user`**（写用户目录，违反铁律，且沙箱写入根限制下基本必报 WinError 5——与 Full access 开关无关）：
+
+  ```powershell
+  $target = "$PWD\.python-packages"
+  & "<PY 完整路径>" -m pip install --target $target requests beautifulsoup4 pandas openpyxl
+  $env:PYTHONPATH = $target
+  & "<PY 完整路径>" "<export_oracle_models.py 的路径>" "[用户指定的URL]" "[输出文件名.xlsx]"
+  ```
 
 ## 第 3 步：运行脚本（全局模式）
 
@@ -143,6 +160,8 @@ uv run --with requests --with beautifulsoup4 --with pandas --with openpyxl \
 （Windows 下脚本路径写 `%USERPROFILE%\.codex\skills\oracle-doc-exporter\scripts\export_oracle_models.py`；uv 不在 PATH 时用 1.1/1.2 找到的完整路径。）
 
 **pip 模式**（仅 1.3 降级时）：`<PY> ~/.codex/skills/oracle-doc-exporter/scripts/export_oracle_models.py "[URL]" "[输出.xlsx]"`
+
+- 若依赖是 `--target .python-packages` 方式安装的，运行前先执行 `$env:PYTHONPATH = "$PWD\.python-packages"`
 
 - 用户未指定 URL 时，默认：`https://docs.oracle.com/en-us/iaas/Content/generative-ai/imported-models.htm`
 - 用户未指定输出文件名时，默认：`OCI_Imported_Models_汇总.xlsx`
@@ -175,8 +194,8 @@ uv run --with requests --with beautifulsoup4 --with pandas --with openpyxl \
 > A. **保留**——下次运行免安装、依赖免下载（推荐会经常使用的用户）
 > B. **全部清理**——适合只测试一次的场景：
 >    - 全局模式：删除 uv 本体（`~\.local\bin`）与依赖缓存（约数百 MB）
->    - 项目目录模式：删除项目内 `.tools\` 与 `.uv-cache\`（数百 MB；注意下次运行需重新下载，约 1-3 分钟）
-> C. 项目目录模式下仅清理安装包、保留 `.uv-cache`（默认已自动删除下载的 uv.zip）
+>    - 项目目录模式：删除项目内 `.tools\`、`.uv-cache\`、`.python-packages\` 及 `pip_log.txt` 等临时日志（数百 MB；注意下次运行需重新下载，约 1-3 分钟）
+> C. 项目目录模式下仅清理安装包、保留 `.uv-cache`/`.python-packages`（默认已自动删除下载的 uv.zip）
 
 按用户选择执行对应删除命令（项目目录模式只删项目内目录；全局模式删除前再次确认），并在汇报中注明释放的磁盘空间。
 
@@ -188,7 +207,8 @@ uv run --with requests --with beautifulsoup4 --with pandas --with openpyxl \
 | 权限弹窗被误点 Deny | 告知用户重新发送指令，再次弹窗时选择 Approve；已缓存的依赖不会重复下载 |
 | uv 安装网络中断 | 已内置：curl.exe 直下二进制（首选）→ 官方脚本（TLS12）→ 重试 → winget 备选 |
 | py 命令不存在 | 依次尝试 python / python3 及 Codex 自带运行时搜索；都没有则按 1.3 报告安装指引 |
-| 找到 Codex 自带 Python 但 `import requests` 报 ModuleNotFoundError | 正常现象：找到解释器 ≠ 依赖已装。走 pip 模式用该 Python 安装即可，且必须 `-m pip install --user`，不写入 codex-runtimes 目录 |
+| pip install 报 `OSError: [WinError 5]` 拒绝访问 AppData\Roaming\Python | Codex Windows 沙箱写入根限制（与 Full access 开关无关，默认配置实测也会出现）；改用 `--target $PWD\.python-packages` 装到项目目录并以 PYTHONPATH 运行（1.3/2.3 已内置，实测可行） |
+| 找到 Codex 自带 Python 但 `import requests` 报 ModuleNotFoundError | 正常现象：找到解释器 ≠ 依赖已装。走 pip 模式用该 Python 安装即可（优先 `--user`，WinError 5 时 `--target`），绝不写入 codex-runtimes 目录 |
 | pip 模式下 ModuleNotFoundError | 必须用 `<PY> -m pip`（而非裸 pip）保证装到同一解释器 |
 | uv 已安装但 Codex 找不到 | PATH 未刷新；按 1.1/1.2 的完整路径查找（含 winget Links 目录与 Codex 自带运行时）或重启 Codex |
 | 项目目录模式读不到 `~/.codex/skills` 下的脚本 | 按 2.3 先把脚本复制进项目目录再执行 |
