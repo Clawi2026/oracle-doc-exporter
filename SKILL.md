@@ -21,28 +21,34 @@ https://docs.oracle.com/en-us/iaas/Content/generative-ai/imported-models.htm
 
 1. 调用 Codex 的 `load_workspace_dependencies`，读取其中提供的 bundled Python executable 路径，并将该路径记为 `<BUNDLED_PY>`。
 2. 不要递归搜索用户目录或 `Program Files` 来猜测 Python 路径；以 `load_workspace_dependencies` 返回的路径为准。
-3. 使用 `<BUNDLED_PY>` 检查以下依赖是否可以导入：
-   - `requests`
-   - `bs4`（BeautifulSoup）
-   - `pandas`
-   - `openpyxl`
-4. 依赖全部存在时，直接使用 `<BUNDLED_PY>` 运行脚本。
-5. 依赖有缺失时，先向用户说明：
+3. 将当前项目的 `.python-packages` 加入本次命令环境的 `PYTHONPATH`，再检查依赖。每次新建命令进程都要重新设置，不能依赖上一条命令留下的环境变量。
+4. 使用 `<BUNDLED_PY>` 检查以下模块，并建立模块名到安装包名的映射：
+   - `requests` → `requests`
+   - `bs4` → `beautifulsoup4`
+   - `pandas` → `pandas`
+   - `openpyxl` → `openpyxl`
+5. 依赖全部存在时，直接使用 `<BUNDLED_PY>` 运行脚本，不执行 pip 安装。
+6. 依赖有缺失时，先向用户说明：
    - 当前使用的 bundled Python 路径；
    - 缺少哪些依赖；
    - 依赖将安装到当前项目目录的 `.python-packages`；
    - 安装完成后将继续执行导出。
-6. 提示用户后直接安装缺失依赖，不再提供全局安装、uv 安装或其它运行时选择：
+7. 提示用户后，只安装实际缺失的包，不再重复安装已存在的包：
 
 ```powershell
-$target = "$PWD\.python-packages"
-& "<BUNDLED_PY>" -m pip install `
-  --disable-pip-version-check `
-  --timeout 20 `
-  --retries 1 `
-  --target $target `
-  requests beautifulsoup4 pandas openpyxl `
-  -v
+$target = Join-Path (Get-Location) '.python-packages'
+$env:PYTHONPATH = $target
+$check = 'import importlib.util; print("\n".join([name for name, module in [("requests", "requests"), ("beautifulsoup4", "bs4"), ("pandas", "pandas"), ("openpyxl", "openpyxl")] if importlib.util.find_spec(module) is None]))'
+$missing = @(& "<BUNDLED_PY>" -c $check | Where-Object { $_.Trim() })
+if ($missing.Count -gt 0) {
+  & "<BUNDLED_PY>" -m pip install `
+    --disable-pip-version-check `
+    --timeout 20 `
+    --retries 1 `
+    --target $target `
+    $missing `
+    -v
+}
 $env:PYTHONPATH = $target
 ```
 
