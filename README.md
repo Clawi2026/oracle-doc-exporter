@@ -1,56 +1,59 @@
 # oracle-doc-exporter
 
-Codex Skill：一句话抓取 Oracle OCI「兼容导入模型」官方文档（主页面 + 15 个厂商子页面），整理为六层结构 Excel（类型 / 模型类别 / 模型家族 / Hugging Face Model ID / Model Capability / 最低集群规格）。
+Codex Skill：抓取 Oracle OCI「Compatible Models for Import」官方文档，整理为 Excel。
 
-## 一键安装
+## 当前输出结构
 
-```bash
-git clone https://github.com/Clawi2026/oracle-doc-exporter ~/.codex/skills/oracle-doc-exporter
-```
+「模型明细」包含六层主结构：
 
-Windows (PowerShell)：
+1. 类型
+2. 模型类别
+3. 模型家族
+4. Hugging Face Model ID
+5. Model Capability
+6. Minimum Dedicated AI Cluster Unit Shape
 
-```powershell
-git clone https://github.com/Clawi2026/oracle-doc-exporter $env:USERPROFILE\.codex\skills\oracle-doc-exporter
-```
+同时保留：
 
-安装后重启 Codex（或输入 `$` 查看技能列表；旧版 Codex 为 `/skills`），确认 `oracle-doc-exporter` 已加载。**目录名必须是 `oracle-doc-exporter`**（与 Skill 名一致）。
-
-**无需手动安装任何依赖。** 首次运行时自动完成：优先复用已有工具（含 Codex 自带但不在 PATH 中的 uv/Python）→ 缺失则自动安装 uv（curl 直下二进制 → 官方脚本 → winget 逐级兜底）→ 仍失败降级标准 pip（含清华镜像）。
+- `Supported for EU?`
+- `来源页面`
 
 ## 使用
 
-在希望保存 Excel 的目录下启动 Codex，发送（推荐指令）：
-
-```
-oracle-doc-exporter 访问 https://docs.oracle.com/en-us/iaas/Content/generative-ai/imported-models.htm ，把所有兼容导入模型按六层结构整理成 Excel 导出
+```text
+oracle-doc-exporter 访问 https://docs.oracle.com/en-us/iaas/Content/generative-ai/imported-models.htm，把所有兼容导入模型整理成 Excel
 ```
 
-首次运行会交互式确认你的 Codex 权限模式（Settings → General → Permissions → Full access）：
+首次执行会先确认安装范围：
 
-- **Full access 开启** → 全局模式：工具装到用户目录、依赖全局缓存复用
-- **Full access 关闭** → 项目目录模式：请先创建项目目录并完成 Codex 授权，所有安装与缓存（`.uv-cache`）都限制在项目内，导出完成后可选择清理
+- 全局模式：复用用户级 uv 和依赖缓存；
+- 项目目录模式：安装和缓存限制在当前项目；
+- 仅使用已有运行时：不安装工具。
 
-导出结束后会询问是否清理安装产物（只测试一次可全清，经常使用建议保留缓存）。
+不确定时推荐项目目录模式或仅使用已有运行时。实际权限仍以当前 Codex 的文件系统、网络和命令审批为准。
 
-详细说明见 [docs/OCI兼容导入模型导出Skill快速上手指南.docx](docs/OCI兼容导入模型导出Skill快速上手指南.docx)。
+## 可靠性行为
 
-## 仓库结构
+- 网络请求对瞬时错误和 5xx 做有限重试；
+- 通过表头名称定位列，不依赖固定列顺序；
+- 保留 Oracle 当前的 EU 支持字段；
+- 未知 Capability 保持为「其他」，并输出维护警告；
+- 关键字段空值、重复记录和失败页面会被报告；
+- 有子页面失败时输出 `PARTIAL_SUCCESS`，不会伪装成完整 `SUCCESS`；
+- 不以固定的页面数或模型数作为硬性通过条件。
 
-```
+## 文件结构
+
+```text
 oracle-doc-exporter/
-├── SKILL.md                        # Skill 指令（权限模式分支 + 工具自查找 + 依赖降级链）
-├── README.md                       # 本文件（安装/使用入口）
+├── SKILL.md
+├── README.md
 ├── docs/
 │   └── OCI兼容导入模型导出Skill快速上手指南.docx
 └── scripts/
-    └── export_oracle_models.py     # 确定性抓取导出脚本
+    └── export_oracle_models.py
 ```
 
-## 更新
+## 维护重点
 
-维护者更新本仓库后，在技能目录执行 `git pull` 再重启 Codex 即可：
-
-```bash
-cd ~/.codex/skills/oracle-doc-exporter && git pull
-```
+如果 Oracle 增加新的 `Model Capability`，脚本会暂时将其归为「其他」并发出警告。维护者应更新 `scripts/export_oracle_models.py` 中的 `CAPABILITY_TYPE`，然后重新运行完整校验。

@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""export_oracle_models.py — 抓取 OCI Generative AI "Compatible Models for Import" 文档
-主页面 + 所有模型家族子页面，解析为六层结构并直接导出 Excel。
+"""Export Oracle OCI compatible imported models to Excel.
 
-用法:
-    python3 export_oracle_models.py [起始URL] [输出xlsx]
-默认:
-    起始URL = https://docs.oracle.com/en-us/iaas/Content/generative-ai/imported-models.htm
-    输出    = OCI_Imported_Models_汇总.xlsx
+Usage:
+    python export_oracle_models.py [start_url] [output.xlsx]
 """
 import sys
+import time
 import re
+from collections import Counter
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -18,9 +16,11 @@ import pandas as pd
 
 DEFAULT_URL = "https://docs.oracle.com/en-us/iaas/Content/generative-ai/imported-models.htm"
 DEFAULT_OUT = "OCI_Imported_Models_汇总.xlsx"
-HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"}
+HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; oracle-doc-exporter/2.0)"}
+MAX_RETRIES = 3
+RETRY_DELAYS = (1, 2, 4)
 
-# 第一层「类型」由第五层 Model Capability 推导
+# First-level 类型 is derived from Model Capability.
 CAPABILITY_TYPE = {
     "EMBEDDING": "嵌入模型",
     "TEXT_TO_TEXT": "生文模型",
@@ -31,126 +31,217 @@ CAPABILITY_TYPE = {
     "AUDIO_TO_TEXT": "音频模型",
 }
 
-# 主页面上各「模型类别」子页面链接特征: 文件名形如 imported-<vendor>-models.htm
 SUBPAGE_RE = re.compile(r"^imported-.+-models\.htm$")
 
 
-def fetch(url: str) -> str:
-    r = requests.get(url, headers=HEADERS, timeout=60)
-    r.raise_for_status()
-    return r.text
+def clean_text(value: str) -> str:
+    return re.sub(r"\s+", " ", value or "").strip()
 
 
-def discover_subpages(start_url: str):
-    """从主页 'Compatible Models' 章节提取模型家族子页面链接（含类别名）。"""
-    soup = BeautifulSoup(fetch(start_url), "html.parser")
+def fetch(url: str, session: requests.Session) -> str:
+    """Fetch with bounded retry for transient network failures and 5xx responses."""
+    last_error = None
+    for attempt in range(MAX_RETRIES):
+        try:
+            response = session.get(url, timeout=60)
+            if response.status_code >= 500:
+                raise requests.HTTPError(
+                    f"HTTP {response.status_code}", response=response
+                )
+            response.raise_for_status()
+            return response.text
+        except (requests.RequestException, OSError) as exc:
+            last_error = exc
+            if attempt < MAX_RETRIES - 1:
+                time.sleep(RETRY_DELAYS[attempt])
+    raise RuntimeError(f"请求失败（已重试 {MAX_RETRIES} 次）: {url}: {last_error}")
+
+
+def discover_subpages(start_url: str, session: requests.Session):
+    """Discover vendor subpages from the Oracle landing page."""
+    soup = BeautifulSoup(fetch(start_url, session), "html.parser")
     seen, items = set(), []
-    for a in soup.find_all("a", href=True):
-        href = urljoin(start_url, a["href"]).split("#")[0]
-        path = urlparse(href).path
+    for anchor in soup.find_all("a", href=True):
+        href = urljoin(start_url, anchor["href"]).split("#")[0]
+        parsed = urlparse(href)
+        filename = parsed.path.rsplit("/", 1)[-1]
         if (
-            "docs.oracle.com" in urlparse(href).netloc
-            and SUBPAGE_RE.match(path.rsplit("/", 1)[-1])
+            parsed.netloc.endswith("docs.oracle.com")
+            and SUBPAGE_RE.match(filename)
             and href != start_url
             and href not in seen
         ):
             seen.add(href)
-            items.append((a.get_text(strip=True), href))
+            items.append((clean_text(anchor.get_text(" ", strip=True)), href))
     return items
 
 
 def cell_text(td):
-    """单元格文本；列表单元格以逗号连接。"""
+    """Return normalized cell text; list cells are joined with commas."""
     lis = td.find_all("li")
     if lis:
-        return ", ".join(li.get_text(" ", strip=True) for li in lis)
-    return td.get_text(" ", strip=True)
+        return ", ".join(clean_text(li.get_text(" ", strip=True)) for li in lis)
+    return clean_text(td.get_text(" ", strip=True))
 
 
-def parse_family_page(category: str, url: str):
-    """解析一个模型家族子页面，返回逐模型记录（六层结构）。"""
-    soup = BeautifulSoup(fetch(url), "html.parser")
+def header_index(table):
+    headers = [clean_text(th.get_text(" ", strip=True)) for th in table.find_all("th")]
+    normalized = {name.casefold(): i for i, name in enumerate(headers)}
+    aliases = {
+        "model_id": ("hugging face model id",),
+        "capability": ("model capability", "capability"),
+        "shapes": (
+            "minimum dedicated ai cluster unit shape",
+            "minimum dedicated ai cluster unit shapes",
+        ),
+        "eu": ("supported for eu?", "supported for eu"),
+    }
+    result = {}
+    for key, names in aliases.items():
+        for name in names:
+            if name.casefold() in normalized:
+                result[key] = normalized[name.casefold()]
+                break
+    return result
+
+
+def row_cells(tr):
+    cells = tr.find_all("td", recursive=False)
+    return cells if cells else tr.find_all("td")
+
+
+def parse_family_page(category: str, url: str, session: requests.Session, unknown_capabilities):
+    soup = BeautifulSoup(fetch(url, session), "html.parser")
     records = []
     for table in soup.find_all("table"):
-        # 跳过没有标准三列表头的表
-        header_cells = [th.get_text(strip=True) for th in table.find_all("th")]
-        if "Hugging Face Model ID" not in " ".join(header_cells):
+        indexes = header_index(table)
+        required = {"model_id", "capability", "shapes"}
+        if not required.issubset(indexes):
             continue
-        # 第三层「家族」= 表格上方最近的标题
-        heading = table.find_previous(["h2", "h3"])
-        family = heading.get_text(strip=True) if heading else ""
         for tr in table.find_all("tr"):
-            tds = tr.find_all("td")
-            if len(tds) < 3:
+            cells = row_cells(tr)
+            if not cells or max(indexes.values()) >= len(cells):
                 continue
-            model_id = cell_text(tds[0])
-            capability = cell_text(tds[1])
-            shapes = cell_text(tds[2])
+            model_id = cell_text(cells[indexes["model_id"]])
+            capability = cell_text(cells[indexes["capability"]])
+            shapes = cell_text(cells[indexes["shapes"]])
+            eu_support = cell_text(cells[indexes["eu"]]) if "eu" in indexes else ""
             if not model_id:
                 continue
+            if capability not in CAPABILITY_TYPE:
+                unknown_capabilities.add(capability or "<空值>")
+                model_type = "其他"
+            else:
+                model_type = CAPABILITY_TYPE[capability]
+            heading = table.find_previous(["h2", "h3"])
+            family = clean_text(heading.get_text(" ", strip=True)) if heading else ""
             records.append({
-                "类型": CAPABILITY_TYPE.get(capability, "其他"),
+                "类型": model_type,
                 "模型类别": category,
                 "模型家族": family,
                 "Hugging Face Model ID": model_id,
                 "Model Capability": capability,
                 "Minimum Dedicated AI Cluster Unit Shape": shapes,
+                "Supported for EU?": eu_support,
                 "来源页面": url,
             })
     return records
 
 
+def validate_records(df):
+    required = [
+        "类型", "模型类别", "模型家族", "Hugging Face Model ID",
+        "Model Capability", "Minimum Dedicated AI Cluster Unit Shape",
+    ]
+    issues = []
+    for column in required:
+        empty = df[column].fillna("").astype(str).str.strip().eq("")
+        if empty.any():
+            issues.append(f"{column} 有 {int(empty.sum())} 条空值")
+    duplicate_keys = ["模型类别", "模型家族", "Hugging Face Model ID"]
+    dup_count = int(df.duplicated(duplicate_keys).sum())
+    if dup_count:
+        issues.append(f"发现 {dup_count} 条重复模型记录")
+    return issues
+
+
+def write_excel(df, out_xlsx):
+    with pd.ExcelWriter(out_xlsx, engine="openpyxl") as writer:
+        df.to_excel(writer, sheet_name="模型明细", index=False)
+        summary = (
+            df.groupby(["类型", "模型类别"], dropna=False)
+            .size()
+            .reset_index(name="模型数量")
+            .sort_values(["类型", "模型类别"])
+        )
+        summary.to_excel(writer, sheet_name="汇总统计", index=False)
+        wb = writer.book
+        for ws in wb.worksheets:
+            ws.freeze_panes = "A2"
+            ws.auto_filter.ref = ws.dimensions
+            for col in ws.columns:
+                width = max(len(str(cell.value or "")) for cell in col) + 2
+                ws.column_dimensions[col[0].column_letter].width = min(width, 60)
+
+
 def main():
     start_url = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_URL
     out_xlsx = sys.argv[2] if len(sys.argv) > 2 else DEFAULT_OUT
+    session = requests.Session()
+    session.headers.update(HEADERS)
 
     print(f"[1/3] 发现子页面: {start_url}")
-    subpages = discover_subpages(start_url)
+    subpages = discover_subpages(start_url, session)
     print(f"      共 {len(subpages)} 个模型类别页面")
+    if not subpages:
+        print("ERROR: 未发现模型类别子页面，请检查网络响应或 Oracle 页面结构。", file=sys.stderr)
+        sys.exit(1)
     for name, url in subpages:
         print(f"      - {name}: {url}")
 
     print("[2/3] 抓取并解析各子页面 ...")
     all_records, failed = [], []
+    unknown_capabilities = set()
     for i, (category, url) in enumerate(subpages, 1):
         print(f"      [{i}/{len(subpages)}] {category}")
         try:
-            all_records.extend(parse_family_page(category, url))
-        except Exception as e:
-            failed.append((category, url, str(e)))
-            print(f"      抓取失败 {url}: {e}", file=sys.stderr)
+            all_records.extend(parse_family_page(category, url, session, unknown_capabilities))
+        except Exception as exc:
+            failed.append((category, url, str(exc)))
+            print(f"      抓取失败 {url}: {exc}", file=sys.stderr)
 
     if not all_records:
         print("ERROR: 未解析到任何模型记录，请检查网络或页面结构。", file=sys.stderr)
         sys.exit(1)
 
     df = pd.DataFrame(all_records)
-    df = df.sort_values(["类型", "模型类别", "模型家族", "Hugging Face Model ID"]).reset_index(drop=True)
+    df = df.sort_values(
+        ["类型", "模型类别", "模型家族", "Hugging Face Model ID"]
+    ).reset_index(drop=True)
+    validation_issues = validate_records(df)
+
+    for capability in sorted(unknown_capabilities):
+        print(
+            f"WARNING: 发现未映射的 Model Capability: {capability!r}；"
+            "当前已归为‘其他’，请维护者更新 CAPABILITY_TYPE 映射表。",
+            file=sys.stderr,
+        )
+    for issue in validation_issues:
+        print(f"WARNING: 数据校验: {issue}", file=sys.stderr)
 
     print(f"[3/3] 写入 Excel: {out_xlsx}（共 {len(df)} 条模型记录）")
-    with pd.ExcelWriter(out_xlsx, engine="openpyxl") as writer:
-        df.to_excel(writer, sheet_name="模型明细", index=False)
-
-        summary = (
-            df.groupby(["类型", "模型类别"])
-            .size()
-            .reset_index(name="模型数量")
-            .sort_values(["类型", "模型类别"])
-        )
-        summary.to_excel(writer, sheet_name="汇总统计", index=False)
-
-        wb = writer.book
-        for ws in wb.worksheets:
-            for col in ws.columns:
-                width = max(len(str(c.value or "")) for c in col) + 2
-                ws.column_dimensions[col[0].column_letter].width = min(width, 60)
-            ws.freeze_panes = "A2"
+    write_excel(df, out_xlsx)
 
     if failed:
-        print(f"WARNING: {len(failed)} 个页面抓取失败: {failed}", file=sys.stderr)
-    print(f"SUCCESS: 共 {len(df)} 个模型、{df['模型类别'].nunique()} 个模型类别、"
-          f"{len(subpages)} 个子页面，已导出至 {out_xlsx}")
+        print(f"PARTIAL_SUCCESS: 已导出 {len(df)} 条记录，但有 {len(failed)} 个页面失败。", file=sys.stderr)
+        print(f"失败页面: {failed}", file=sys.stderr)
+        return 2
+    print(
+        f"SUCCESS: 共 {len(df)} 个模型、{df['模型类别'].nunique()} 个模型类别、"
+        f"{len(subpages)} 个子页面，已导出至 {out_xlsx}"
+    )
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
