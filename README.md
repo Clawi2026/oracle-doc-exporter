@@ -14,7 +14,7 @@ Windows (PowerShell)：
 git clone https://github.com/Clawi2026/oracle-doc-exporter $env:USERPROFILE\.codex\skills\oracle-doc-exporter
 ```
 
-安装后重启 Codex（或输入 `/skills`），确认 `oracle-doc-exporter` 已加载。**目录名必须是 `oracle-doc-exporter`**（与 Skill 名一致）。
+安装后重启 Codex（或输入 `$` 查看技能列表；旧版 Codex 为 `/skills`），确认 `oracle-doc-exporter` 已加载。**目录名必须是 `oracle-doc-exporter`**（与 Skill 名一致）。
 
 **无需手动安装任何依赖。** 首次运行时自动完成：优先复用已有工具（含 Codex 自带但不在 PATH 中的 uv/Python）→ 缺失则自动安装 uv（curl 直下二进制 → 官方脚本 → winget 逐级兜底）→ 仍失败降级标准 pip（含清华镜像）。
 
