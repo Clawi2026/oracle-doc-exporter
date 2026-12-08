@@ -52,17 +52,21 @@ $env:PYTHONPATH = $target
 
 ## 执行脚本
 
-只能执行技能自带的 `scripts/export_oracle_models.py`，不得临时改写解析逻辑。默认输出：
+只能执行技能自带的 `scripts/export_oracle_models.py`，不得临时改写解析逻辑。默认输出必须直接写入项目的 `outputs` 目录：
 
 ```text
-OCI_Imported_Models_汇总.xlsx
+outputs\OCI_Imported_Models_汇总.xlsx
 ```
 
 使用方式：
 
 ```powershell
-& "<BUNDLED_PY>" "<skill目录>\scripts\export_oracle_models.py" "<用户指定的URL>" "<输出文件.xlsx>"
+$out_xlsx = Join-Path (Get-Location) 'outputs\OCI_Imported_Models_汇总.xlsx'
+New-Item -ItemType Directory -Force -Path (Split-Path $out_xlsx) | Out-Null
+& "<BUNDLED_PY>" "<skill目录>\scripts\export_oracle_models.py" "<用户指定的URL>" $out_xlsx
 ```
+
+不要先在项目根目录生成 Excel 后再复制到 `outputs`；脚本应直接以 `outputs` 路径作为输出目标。用户指定自定义文件名时，也默认放入 `outputs` 目录，除非用户明确提供绝对路径。
 
 如果使用 `.python-packages`，运行前设置：
 
@@ -105,7 +109,7 @@ $env:PYTHONPATH = "$PWD\.python-packages"
 
 向用户说明：
 
-- Excel 文件路径；
+- Excel 文件路径（应位于项目 `outputs` 目录，且只生成一份）；
 - 实际使用的 bundled Python 路径；
 - 发现的子页面数、模型记录数和失败页面数；
 - 未知 Capability 和数据校验警告；

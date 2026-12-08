@@ -7,6 +7,7 @@ Usage:
 import sys
 import time
 import re
+from pathlib import Path
 from collections import Counter
 from urllib.parse import urljoin, urlparse
 
@@ -15,7 +16,7 @@ from bs4 import BeautifulSoup
 import pandas as pd
 
 DEFAULT_URL = "https://docs.oracle.com/en-us/iaas/Content/generative-ai/imported-models.htm"
-DEFAULT_OUT = "OCI_Imported_Models_汇总.xlsx"
+DEFAULT_OUT = str(Path("outputs") / "OCI_Imported_Models_汇总.xlsx")
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; oracle-doc-exporter/2.0)"}
 MAX_RETRIES = 3
 RETRY_DELAYS = (1, 2, 4)
@@ -189,6 +190,7 @@ def validate_records(df):
 
 
 def write_excel(df, out_xlsx):
+    Path(out_xlsx).parent.mkdir(parents=True, exist_ok=True)
     with pd.ExcelWriter(out_xlsx, engine="openpyxl") as writer:
         df.to_excel(writer, sheet_name="模型明细", index=False)
         summary = (
@@ -268,3 +270,4 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

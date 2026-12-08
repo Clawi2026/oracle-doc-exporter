@@ -20,6 +20,8 @@ Codex Skill：抓取 Oracle OCI「Compatible Models for Import」官方文档，
 
 EU 支持列中可识别的对勾或乱码对勾会统一转换为 `Yes`，可识别的否定标记转换为 `No`。
 
+默认 Excel 直接输出到项目的 `outputs\OCI_Imported_Models_汇总.xlsx`，不在项目根目录生成后再复制。
+
 ## 使用
 
 ```text
