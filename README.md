@@ -34,7 +34,7 @@ oracle-doc-exporter 访问 https://docs.oracle.com/en-us/iaas/Content/generative
 
 1. 调用 Codex 的 `load_workspace_dependencies` 获取 bundled Python 路径；
 2. 使用该 Python 检查 `requests`、`beautifulsoup4`、`pandas`、`openpyxl`；
-3. 如果依赖缺失，提示用户后直接安装到用户级 Codex 缓存目录 `%LOCALAPPDATA%\Codex\oracle-doc-exporter\python-packages`；
+3. 如果依赖缺失，提示用户后直接安装到当前项目目录的 `python-packages`；
 4. 设置 `PYTHONPATH` 后继续执行导出。
 
 不搜索用户目录中的 Python，不尝试 uv、winget 或其它 Python 安装方式，也不向用户提供运行时选择。
@@ -47,7 +47,7 @@ oracle-doc-exporter 访问 https://docs.oracle.com/en-us/iaas/Content/generative
 - 关键字段空值、重复记录和失败页面会被报告；
 - 有子页面失败时输出 `PARTIAL_SUCCESS`，不会伪装成完整 `SUCCESS`；
 - 不以固定的页面数或模型数作为硬性通过条件；
-- 最终汇报会列出 bundled Python 路径、用户级依赖缓存目录及其占用空间。
+- 最终汇报会列出 bundled Python 路径、项目内 `python-packages` 依赖目录及其占用空间。
 
 ## 文件结构
 
