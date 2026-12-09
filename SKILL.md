@@ -1,6 +1,6 @@
 ---
 name: oracle-doc-exporter
-description: 当用户要求抓取 Oracle Cloud Generative AI「Compatible Models for Import」官方文档，并将模型整理为 Excel 时使用。默认使用 Codex bundled Python，依赖缺失时安装到当前项目目录；支持主页面及厂商子页面，保留模型类型、类别、家族、Hugging Face Model ID、Capability、最小集群规格、EU 支持状态和来源页面。
+description: 当用户要求抓取 Oracle Cloud Generative AI「Compatible Models for Import」官方文档，并将模型整理为 Excel 时使用。默认使用 Codex bundled Python，依赖缺失时安装到用户级 Codex 缓存目录；支持主页面及厂商子页面，保留模型类型、类别、家族、Hugging Face Model ID、Capability、最小集群规格、EU 支持状态和来源页面。
 ---
 
 # Oracle 兼容导入模型 → Excel 导出
@@ -21,7 +21,7 @@ https://docs.oracle.com/en-us/iaas/Content/generative-ai/imported-models.htm
 
 1. 调用 Codex 的 `load_workspace_dependencies`，读取其中提供的 bundled Python executable 路径，并将该路径记为 `<BUNDLED_PY>`。
 2. 不要递归搜索用户目录或 `Program Files` 来猜测 Python 路径；以 `load_workspace_dependencies` 返回的路径为准。
-3. 将当前项目的 `.python-packages` 加入本次命令环境的 `PYTHONPATH`，再检查依赖。每次新建命令进程都要重新设置，不能依赖上一条命令留下的环境变量。
+3. 使用用户级 Codex 依赖缓存目录。Windows 默认使用 `$env:LOCALAPPDATA\Codex\oracle-doc-exporter\python-packages`；每次新建命令进程都要重新设置该目录的 `PYTHONPATH`，不能依赖上一条命令留下的环境变量。
 4. 使用 `<BUNDLED_PY>` 检查以下模块，并建立模块名到安装包名的映射：
    - `requests` → `requests`
    - `bs4` → `beautifulsoup4`
@@ -31,12 +31,12 @@ https://docs.oracle.com/en-us/iaas/Content/generative-ai/imported-models.htm
 6. 依赖有缺失时，先向用户说明：
    - 当前使用的 bundled Python 路径；
    - 缺少哪些依赖；
-   - 依赖将安装到当前项目目录的 `.python-packages`；
+   - 依赖将安装到用户级 Codex 缓存目录 `$env:LOCALAPPDATA\Codex\oracle-doc-exporter\python-packages`；
    - 安装完成后将继续执行导出。
 7. 提示用户后，只安装实际缺失的包，不再重复安装已存在的包：
 
 ```powershell
-$target = Join-Path (Get-Location) '.python-packages'
+$target = Join-Path $env:LOCALAPPDATA 'Codex\oracle-doc-exporter\python-packages'
 $env:PYTHONPATH = $target
 $check = 'import importlib.util; print("\n".join([name for name, module in [("requests", "requests"), ("beautifulsoup4", "bs4"), ("pandas", "pandas"), ("openpyxl", "openpyxl")] if importlib.util.find_spec(module) is None]))'
 $missing = @(& "<BUNDLED_PY>" -c $check | Where-Object { $_.Trim() })
@@ -54,7 +54,7 @@ $env:PYTHONPATH = $target
 
 如果安装命令需要网络或命令审批，遵守 Codex 的审批流程；不要绕过审批，不要写入用户目录或 bundled runtime 目录。如果 bundled Python 本身无法运行或缺少可用 pip，停止并报告具体错误，不要自行切换到 uv 或其它 Python。
 
-项目目录是本技能唯一的新增依赖安装位置。不要使用 `--user`，不要把依赖安装到 `%APPDATA%`、`%LOCALAPPDATA%`、bundled runtime 或其它全局目录。
+用户级 Codex 缓存目录是本技能的依赖安装位置。不要使用 `--user`，不要把依赖安装到项目目录、bundled runtime 或其它全局目录。
 
 ## 执行脚本
 
@@ -74,10 +74,10 @@ New-Item -ItemType Directory -Force -Path (Split-Path $out_xlsx) | Out-Null
 
 不要先在项目根目录生成 Excel 后再复制到 `outputs`；脚本应直接以 `outputs` 路径作为输出目标。用户指定自定义文件名时，也默认放入 `outputs` 目录，除非用户明确提供绝对路径。
 
-如果使用 `.python-packages`，运行前设置：
+运行前设置用户级 Codex 缓存目录：
 
 ```powershell
-$env:PYTHONPATH = "$PWD\.python-packages"
+$env:PYTHONPATH = (Join-Path $env:LOCALAPPDATA 'Codex\oracle-doc-exporter\python-packages')
 ```
 
 脚本会：
@@ -121,7 +121,7 @@ $env:PYTHONPATH = "$PWD\.python-packages"
 - 未知 Capability 和数据校验警告；
 - 当前结果是 `SUCCESS` 还是 `PARTIAL_SUCCESS`；
 - 依赖是否原本已存在；
-- 如果安装了依赖，明确列出 `.python-packages` 的绝对路径及其占用空间；
+- 如果安装了依赖，明确列出用户级 Codex 缓存目录的绝对路径及其占用空间；
 - 如果未安装新依赖，明确写明“未安装新工具/依赖”，并列出 bundled Python 的路径和大小。
 
 安装目录大小必须在最终汇报中给出。Windows PowerShell 可用：
@@ -137,12 +137,12 @@ $bytes = (Get-ChildItem -LiteralPath $path -Recurse -File -ErrorAction SilentlyC
 
 ## 清理
 
-只有用户明确要求清理时才删除安装产物。只删除本次运行实际创建且确认属于本技能的项目目录 `.python-packages` 或本次专用临时文件；不要删除 bundled runtime、用户目录或其它共享目录。清理前记录目录大小，清理后汇报删除路径和释放空间。
+只有用户明确要求清理时才删除安装产物。不要自动清理用户级 Codex 依赖缓存。只有用户明确要求清理时，才删除本技能缓存中确认属于本技能的依赖目录或本次专用临时文件；不要删除 bundled runtime 或其它共享目录。清理前记录目录大小，清理后汇报删除路径和释放空间。
 
 ## 故障排查
 
 - bundled Python 路径问题：重新调用 `load_workspace_dependencies`，不要搜索或切换到其它 Python。
-- 依赖缺失：提示用户后，将缺失依赖安装到当前项目 `.python-packages`，不要使用 `--user` 或 uv。
+- 依赖缺失：提示用户后，将缺失依赖安装到用户级 Codex 缓存目录，不要使用 `--user` 或 uv。
 - 发现 0 个子页面：保存并检查主页响应，确认不是网络错误页、代理页或 Oracle 页面结构变化。
 - 解析 0 条记录：检查表头名称和 HTML 表格结构，不要凭记忆补数据。
 - EU 列出现乱码：确认脚本已通过 `normalize_eu_support` 将对勾或乱码对勾转换为 `Yes`。
