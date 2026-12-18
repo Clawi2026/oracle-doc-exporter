@@ -147,7 +147,13 @@ def parse_family_page(category: str, url: str, session: requests.Session, unknow
             cells = row_cells(tr)
             if not cells or max(indexes.values()) >= len(cells):
                 continue
-            model_id = cell_text(cells[indexes["model_id"]])
+            model_id_cell = cells[indexes["model_id"]]
+            model_id_link = model_id_cell.find("a")
+            model_id = (
+                clean_text(model_id_link.get_text(" ", strip=True))
+                if model_id_link
+                else cell_text(model_id_cell)
+            )
             capability = cell_text(cells[indexes["capability"]])
             shapes = cell_text(cells[indexes["shapes"]])
             eu_support = normalize_eu_support(cell_text(cells[indexes["eu"]])) if "eu" in indexes else ""
