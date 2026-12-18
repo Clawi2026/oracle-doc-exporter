@@ -15,7 +15,8 @@ import requests
 from bs4 import BeautifulSoup
 import pandas as pd
 
-DEFAULT_URL = "https://docs.oracle.com/en-us/iaas/Content/generative-ai/imported-models.htm"
+DEFAULT_URL = "https://docs.oracle.com/en-us/iaas/Content/generative-ai/imported-models-OC1.htm"
+HARDWARE_URL = "https://docs.oracle.com/en-us/iaas/Content/generative-ai/hardware-unit-shapes-imported-models.htm"
 DEFAULT_OUT = str(Path("outputs") / "OCI_Imported_Models_汇总.xlsx")
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; oracle-doc-exporter/2.0)"}
 MAX_RETRIES = 3
@@ -118,7 +119,7 @@ def header_index(table):
             "minimum dedicated ai cluster unit shape",
             "minimum dedicated ai cluster unit shapes",
         ),
-        "eu": ("supported for eu?", "supported for eu"),
+        "eu": ("available in frankfurt (oc1)?", "supported for eu?", "supported for eu"),
     }
     result = {}
     for key, names in aliases.items():
@@ -166,9 +167,54 @@ def parse_family_page(category: str, url: str, session: requests.Session, unknow
                 "Hugging Face Model ID": model_id,
                 "Model Capability": capability,
                 "Minimum Dedicated AI Cluster Unit Shape": shapes,
-                "Supported for EU?": eu_support,
+                "Available in Frankfurt (OC1)?": eu_support,
                 "来源页面": url,
             })
+    return records
+
+
+def parse_hardware_page(url: str, session: requests.Session):
+    """Extract OC1 hardware rows, retaining area, realm, region and family."""
+    soup = BeautifulSoup(fetch(url, session), "html.parser")
+    records = []
+    found_table = False
+    for table in soup.find_all("table"):
+        headers = [clean_text(th.get_text(" ", strip=True)) for th in table.find_all("th")]
+        normalized = {name.casefold(): i for i, name in enumerate(headers)}
+        required = {"realm", "region", "hardware family"}
+        if not required.issubset(normalized):
+            continue
+        found_table = True
+        caption = table.find("caption")
+        area = clean_text(caption.get_text(" ", strip=True)) if caption else ""
+        if not area:
+            heading = table.find_previous("h2")
+            area = clean_text(heading.get_text(" ", strip=True)) if heading else ""
+        for suffix in (" Hardware for Imported Models", " Hardware"):
+            if area.endswith(suffix):
+                area = area[:-len(suffix)].strip()
+                break
+        for tr in table.find_all("tr"):
+            cells = row_cells(tr)
+            if not cells or max(normalized.values()) >= len(cells):
+                continue
+            realm = cell_text(cells[normalized["realm"]])
+            if realm.casefold() != "oc1":
+                continue
+            records.append({
+                "Area": area,
+                "Region": cell_text(cells[normalized["region"]]),
+                "Hardware Family": ",".join(
+                    token for token in re.split(
+                        r"[\s,]+",
+                        cell_text(cells[normalized["hardware family"]]).strip(),
+                    ) if token
+                ),
+            })
+    if not found_table:
+        raise RuntimeError("未找到包含 Realm、Region 和 Hardware Family 的硬件表格。")
+    if not records:
+        raise RuntimeError("硬件页面中未找到 Realm 为 OC1 的数据行。")
     return records
 
 
@@ -189,10 +235,16 @@ def validate_records(df):
     return issues
 
 
-def write_excel(df, out_xlsx):
+def write_excel(df, hardware_df, out_xlsx):
     Path(out_xlsx).parent.mkdir(parents=True, exist_ok=True)
     with pd.ExcelWriter(out_xlsx, engine="openpyxl") as writer:
-        df.to_excel(writer, sheet_name="模型明细", index=False)
+        model_details = df.drop(columns=["来源页面"]).rename(
+            columns={"Available in Frankfurt (OC1)?": "Available in Frankfurt (OC1)"}
+        )
+        model_details["Available in Frankfurt (OC1)"] = model_details[
+            "Available in Frankfurt (OC1)"
+        ].replace("-", "No")
+        model_details.to_excel(writer, sheet_name="模型明细", index=False)
         summary = (
             df.groupby(["类型", "模型类别"], dropna=False)
             .size()
@@ -200,6 +252,7 @@ def write_excel(df, out_xlsx):
             .sort_values(["类型", "模型类别"])
         )
         summary.to_excel(writer, sheet_name="汇总统计", index=False)
+        hardware_df.to_excel(writer, sheet_name="OC1区域硬件", index=False)
         wb = writer.book
         for ws in wb.worksheets:
             ws.freeze_panes = "A2"
@@ -224,7 +277,7 @@ def main():
     for name, url in subpages:
         print(f"      - {name}: {url}")
 
-    print("[2/3] 抓取并解析各子页面 ...")
+    print("[2/4] 抓取并解析各子页面 ...")
     all_records, failed = [], []
     unknown_capabilities = set()
     for i, (category, url) in enumerate(subpages, 1):
@@ -238,6 +291,41 @@ def main():
     if not all_records:
         print("ERROR: 未解析到任何模型记录，请检查网络或页面结构。", file=sys.stderr)
         sys.exit(1)
+
+    print("[3/4] 抓取 OC1 区域硬件规格 ...")
+    hardware_records = []
+    try:
+        hardware_records = parse_hardware_page(HARDWARE_URL, session)
+        print(f"      解析到 {len(hardware_records)} 条 OC1 区域行")
+    except Exception as exc:
+        failed.append(("OC1 区域硬件", HARDWARE_URL, str(exc)))
+        print(f"      硬件表抓取失败 {HARDWARE_URL}: {exc}", file=sys.stderr)
+    hardware_raw_df = pd.DataFrame(
+        hardware_records,
+        columns=["Area", "Region", "Hardware Family"],
+    )
+    hardware_families = {
+        family.strip()
+        for value in hardware_raw_df["Hardware Family"].fillna("").astype(str)
+        for family in value.split(",")
+        if family.strip()
+    }
+
+    def hardware_sort_key(name):
+        match = re.match(r"^([A-Za-z]+)(\d+)", name)
+        if match:
+            return (match.group(1).casefold(), int(match.group(2)), name.casefold())
+        return (name.casefold(), 0, name.casefold())
+
+    hardware_df = hardware_raw_df[["Area", "Region"]].copy()
+    availability = [
+        {family.strip() for family in value.split(",") if family.strip()}
+        for value in hardware_raw_df["Hardware Family"].fillna("").astype(str)
+    ]
+    for family in sorted(hardware_families, key=hardware_sort_key):
+        hardware_df[family] = [
+            "Yes" if family in available else "No" for available in availability
+        ]
 
     df = pd.DataFrame(all_records)
     df = df.sort_values(
@@ -254,8 +342,8 @@ def main():
     for issue in validation_issues:
         print(f"WARNING: 数据校验: {issue}", file=sys.stderr)
 
-    print(f"[3/3] 写入 Excel: {out_xlsx}（共 {len(df)} 条模型记录）")
-    write_excel(df, out_xlsx)
+    print(f"[4/4] 写入 Excel: {out_xlsx}（共 {len(df)} 条模型记录）")
+    write_excel(df, hardware_df, out_xlsx)
 
     if failed:
         print(f"PARTIAL_SUCCESS: 已导出 {len(df)} 条记录，但有 {len(failed)} 个页面失败。", file=sys.stderr)
@@ -263,7 +351,7 @@ def main():
         return 2
     print(
         f"SUCCESS: 共 {len(df)} 个模型、{df['模型类别'].nunique()} 个模型类别、"
-        f"{len(subpages)} 个子页面，已导出至 {out_xlsx}"
+        f"{len(subpages)} 个子页面和 {len(hardware_df)} 条 OC1 硬件行，已导出至 {out_xlsx}"
     )
     return 0
 

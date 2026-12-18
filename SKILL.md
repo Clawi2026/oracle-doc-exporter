@@ -1,17 +1,19 @@
 ---
 name: oracle-doc-exporter
-description: 当用户要求抓取 Oracle Cloud Generative AI「Compatible Models for Import」官方文档，并将模型整理为 Excel 时使用。默认使用 Codex bundled Python，依赖缺失时安装到项目目录的 `python-packages`；支持主页面及厂商子页面，保留模型类型、类别、家族、Hugging Face Model ID、Capability、最小集群规格、EU 支持状态和来源页面。
+description: 当用户要求抓取 Oracle Cloud Generative AI「Compatible Models for Import」官方文档并导出 Excel 时使用。默认使用 Codex bundled Python，缺失依赖安装到项目目录的 `python-packages`；从 OC1 模型页发现厂商子页面，并另导出 OC1 区域硬件矩阵。模型明细包含模型类型、类别、家族、Hugging Face Model ID、Capability、最小集群规格和 Frankfurt (OC1) 可用状态。
 ---
 
 # Oracle 兼容导入模型 → Excel 导出
 
 ## 适用范围
 
-当用户要求从 Oracle 官方 `imported-models.htm` 及其模型类别子页面抓取兼容导入模型并导出 Excel 时使用。默认入口：
+当用户要求从 Oracle 官方兼容导入模型文档抓取兼容导入模型并导出 Excel 时使用。模型数据默认入口为 OC1 页面：
 
 ```text
-https://docs.oracle.com/en-us/iaas/Content/generative-ai/imported-models.htm
+https://docs.oracle.com/en-us/iaas/Content/generative-ai/imported-models-OC1.htm
 ```
+
+硬件规格来源页面：https://docs.oracle.com/en-us/iaas/Content/generative-ai/hardware-unit-shapes-imported-models.htm
 
 除非用户明确要求，否则不要凭记忆补充模型数据，不要使用搜索结果替代官方页面，也不要临时编写另一套解析脚本。
 
@@ -82,20 +84,21 @@ $env:PYTHONPATH = (Join-Path (Get-Location) 'python-packages')
 
 脚本会：
 
-- 从主页发现 Oracle 模型类别子页面，不把 15 个页面或 120+ 条记录当作硬性基线；
+- 从 OC1 模型页发现 Oracle 模型类别子页面，不把页面数或记录数当作硬性基线；
 - 对瞬时网络错误和 5xx 做有限重试；
 - 按表头名称识别列，不依赖固定列顺序；
-- 导出六层主结构，并额外保留 `Supported for EU?` 和 `来源页面`；
-- 将可识别的对勾或乱码对勾统一转换为 `Yes`，可识别的否定标记转换为 `No`；
+- 「模型明细」导出六层主结构和 `Available in Frankfurt (OC1)`；该列名不带问号，且不输出 `来源页面`；
+- Frankfurt 可用列中的可识别对勾或乱码对勾转换为 `Yes`，可识别的否定标记及 `-` 转换为 `No`；
+- 新增「OC1区域硬件」Sheet：只取 `Realm` 为 `OC1` 的行，不输出 `Realm` 和 `Model Catalog`；保留 `Area`、`Region`，并按每种 `Hardware Family` 展开独立列，以 `Yes`/`No` 表示该区域是否具备该硬件；
 - 对未知 `Model Capability` 保持类型为 `其他`，同时输出警告，提醒维护者更新 `CAPABILITY_TYPE` 映射表；
 - 检查关键字段空值和重复记录；
-- 将页面失败区分为 `PARTIAL_SUCCESS`，只有所有子页面成功时才输出 `SUCCESS`。
+- 将页面失败区分为 `PARTIAL_SUCCESS`，只有所有模型子页面和硬件页面成功时才输出 `SUCCESS`。
 
 ## 结果校验
 
 导出后检查：
 
-1. Excel 至少包含「模型明细」和「汇总统计」两个 Sheet；
+1. Excel 包含「模型明细」「汇总统计」和「OC1区域硬件」三个 Sheet；
 2. 「模型明细」包含：
    - 类型
    - 模型类别
@@ -103,13 +106,13 @@ $env:PYTHONPATH = (Join-Path (Get-Location) 'python-packages')
    - Hugging Face Model ID
    - Model Capability
    - Minimum Dedicated AI Cluster Unit Shape
-   - Supported for EU?
-   - 来源页面
-3. EU 支持列中，对勾应显示为 `Yes`，而不是 `â` 等乱码；
-4. 关键六层字段没有空值；
-5. 未知 Capability 只可归为「其他」并伴随警告，不得静默吞掉；
-6. 有页面失败时，不得把结果描述为完整成功；
-7. 不以固定记录数判断成功，记录实际页面数、模型数、失败数、未知 Capability 和校验警告。
+   - Available in Frankfurt (OC1)
+3. `Available in Frankfurt (OC1)` 列只输出 `Yes` 或 `No`；源值 `-` 应转换为 `No`，不得残留为 `-` 或乱码；
+4. 关键六层模型字段没有空值；
+5. 「OC1区域硬件」仅含 `Area`、`Region` 和硬件型号列；数据只来自 `Realm=OC1`，型号列值为 `Yes`/`No`，不得包含 `Realm` 或 `Model Catalog`；
+6. 未知 Capability 只可归为「其他」并伴随警告，不得静默吞掉；
+7. 有模型或硬件页面失败时，不得把结果描述为完整成功；
+8. 不以固定记录数判断成功，记录模型页面数、模型数、硬件区域行数、失败数、未知 Capability 和校验警告。
 
 ## 最终汇报
 
@@ -117,7 +120,7 @@ $env:PYTHONPATH = (Join-Path (Get-Location) 'python-packages')
 
 - Excel 文件路径（应位于项目 `outputs` 目录，且只生成一份）；
 - 实际使用的 bundled Python 路径；
-- 发现的子页面数、模型记录数和失败页面数；
+- 发现的模型子页面数、模型记录数、硬件区域行数和失败页面数；
 - 未知 Capability 和数据校验警告；
 - 当前结果是 `SUCCESS` 还是 `PARTIAL_SUCCESS`；
 - 依赖是否原本已存在；
@@ -143,9 +146,10 @@ $bytes = (Get-ChildItem -LiteralPath $path -Recurse -File -ErrorAction SilentlyC
 
 - bundled Python 路径问题：重新调用 `load_workspace_dependencies`，不要搜索或切换到其它 Python。
 - 依赖缺失：提示用户后，将缺失依赖安装到当前项目目录的 `python-packages`，不要使用 `--user` 或 uv。
-- 发现 0 个子页面：保存并检查主页响应，确认不是网络错误页、代理页或 Oracle 页面结构变化。
+- 发现 0 个子页面：保存并检查 OC1 模型页响应，确认不是网络错误页、代理页或 Oracle 页面结构变化。
 - 解析 0 条记录：检查表头名称和 HTML 表格结构，不要凭记忆补数据。
-- EU 列出现乱码：确认脚本已通过 `normalize_eu_support` 将对勾或乱码对勾转换为 `Yes`。
+- Frankfurt 可用列出现乱码或残留 `-`：确认对勾映射为 `Yes`，且 `-` 映射为 `No`。
+- 硬件表为空或型号列不正确：确认硬件页抓取成功、仅筛选 `Realm=OC1`，并核对每个区域行的 Yes/No 展开。
 - 出现未知 Capability：保留「其他」，记录原始 Capability，并更新 `CAPABILITY_TYPE` 后重新验证。
 - 出现 `PARTIAL_SUCCESS`：查看失败 URL 和错误信息；不要将部分结果当作完整结果。
 - Excel 字段为空或重复：检查页面结构变化和表格列映射。
